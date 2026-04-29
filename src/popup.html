@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Claude Chat Exporter</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Claude Chat Exporter</h1>
+      <p class="hint" id="hint">Open a chat on claude.ai, then click Export.</p>
+
+      <button id="export-btn" type="button">Export this chat</button>
+
+      <div id="status" role="status" aria-live="polite"></div>
+
+      <details class="advanced">
+        <summary>About</summary>
+        <p>
+          Reads the chat from the page and saves it as a Markdown file.
+          Works on incognito chats. Nothing leaves your browser.
+        </p>
+      </details>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
