@@ -1,6 +1,6 @@
 {
   "name": "claude-chat-export-incognito",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Firefox extension that exports Claude.ai conversations (including incognito) to Markdown.",
   "author": "sank3t9",
@@ -16,7 +16,13 @@
   "scripts": {
     "setup": "node scripts/setup.js",
     "postinstall": "node scripts/setup.js",
-    "package": "node scripts/package.js"
+    "package": "node scripts/package.js",
+    "build": "npm install && npm run package",
+    "source-zip": "node scripts/source-zip.js"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
   },
   "dependencies": {
     "turndown": "^7.2.0"

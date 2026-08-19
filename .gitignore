@@ -6,3 +6,8 @@ lib/turndown.umd.js
 Thumbs.db
 .vscode/
 .idea/
+
+# claude code
+CLAUDE.md
+.claude/
+.mcp.json

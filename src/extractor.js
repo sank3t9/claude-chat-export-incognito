@@ -4,68 +4,177 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // claude virtualizes long chats. scroll to top so older turns mount,
-  // then back to bottom. bail when count stops growing.
-  async function scrollToLoadAll({ maxIterations = 40, settleDelayMs = 150 } = {}) {
-    const container = document.querySelector(SEL.scrollContainer);
-    if (!container) return;
+  // --- scroll container ------------------------------------------------------
 
-    const countTurns = () => document.querySelectorAll(SEL.turn).length;
+  function isScrollable(el) {
+    if (!el || el.scrollHeight <= el.clientHeight + 16) return false;
+    if (el === document.scrollingElement) return true;
+    const oy = getComputedStyle(el).overflowY;
+    return oy === 'auto' || oy === 'scroll';
+  }
 
-    let lastCount = countTurns();
+  // prefer the known selector; if claude renames it, fall back to walking up
+  // from a message element to whatever actually scrolls.
+  function findScrollContainer() {
+    const direct = document.querySelector(SEL.scrollContainer);
+    if (direct) return direct;
+
+    const probe =
+      document.querySelector(SEL.humanContent) ||
+      document.querySelector(SEL.assistantContent) ||
+      document.querySelector(SEL.turn);
+
+    for (let el = probe; el; el = el.parentElement) {
+      if (isScrollable(el)) return el;
+    }
+    return isScrollable(document.scrollingElement) ? document.scrollingElement : null;
+  }
+
+  // --- reading currently-mounted messages ------------------------------------
+
+  // identity key for a message, built from textContent — not outerHTML, whose
+  // attributes and classes churn between renders. deliberately excludes the
+  // text length so a half-rendered capture still matches the same message once
+  // it fills in; `len` is carried separately so the fuller capture wins.
+  function keyOf(role, text) {
+    return `${role[0]}:${(text || '').replace(/\s+/g, ' ').trim().slice(0, 200)}`;
+  }
+
+  function messageFromElement(role, contentEl) {
+    const raw = contentEl.textContent || '';
+    if (role === 'user') {
+      const text = raw.replace(/\s+$/g, '');
+      return { role, text, html: null, key: keyOf(role, text), len: text.length };
+    }
+    // outerHTML, not innerHTML — turndown rules use closest() to scope themselves.
+    return {
+      role,
+      text: null,
+      html: contentEl.outerHTML,
+      key: keyOf(role, raw),
+      len: raw.length
+    };
+  }
+
+  function mountedMessages() {
+    const turns = Array.from(document.querySelectorAll(SEL.turn));
+    if (turns.length > 0) {
+      const out = [];
+      for (const turn of turns) {
+        const humanEl = turn.querySelector(SEL.humanContent);
+        if (humanEl) {
+          out.push(messageFromElement('user', humanEl));
+          continue;
+        }
+        const streamEl = turn.querySelector(SEL.assistantStreaming);
+        if (streamEl) {
+          // if the content class was renamed, fall back to the streaming
+          // wrapper itself — noisier markdown beats losing the message.
+          out.push(
+            messageFromElement('assistant', turn.querySelector(SEL.assistantContent) || streamEl)
+          );
+        }
+      }
+      return out;
+    }
+
+    // fallback if the turn-wrapper attribute is gone entirely: query message
+    // elements directly and sort them into document order.
+    const nodes = [];
+    for (const el of document.querySelectorAll(SEL.humanContent)) nodes.push({ el, role: 'user' });
+    for (const el of document.querySelectorAll(SEL.assistantContent)) {
+      nodes.push({ el, role: 'assistant' });
+    }
+    const top = nodes.filter((n) => !nodes.some((o) => o !== n && o.el.contains(n.el)));
+    top.sort((a, b) =>
+      a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    );
+    return top.map((n) => messageFromElement(n.role, n.el));
+  }
+
+  // merge one harvest into the accumulated list.
+  //
+  // a harvest is a PARTIAL but IN-ORDER observation of the conversation. claude
+  // unmounts the content of off-screen turns, so a single read can be missing
+  // turns from anywhere in the middle — it is NOT a contiguous window. that
+  // rules out stitching on a suffix/prefix overlap (no overlap exists, and
+  // falling back to "append everything" duplicates the whole conversation once
+  // per scroll step).
+  //
+  // instead walk the harvest with a cursor into `collected`, anchoring on
+  // messages already seen and splicing unseen ones into the gap between two
+  // anchors. the cursor only moves forward, so genuinely repeated messages
+  // ("ok", "yes") stay distinct rather than collapsing into one.
+  function mergeHarvest(collected, harvest) {
+    let cursor = 0;
+    for (const msg of harvest) {
+      let found = -1;
+      for (let i = cursor; i < collected.length; i++) {
+        if (collected[i].key === msg.key) {
+          found = i;
+          break;
+        }
+      }
+      if (found === -1) {
+        collected.splice(cursor, 0, msg);
+        cursor += 1;
+      } else {
+        // same message seen again — keep whichever capture is more complete
+        if (msg.len > collected[found].len) collected[found] = msg;
+        cursor = found + 1;
+      }
+    }
+  }
+
+  // --- main entry ------------------------------------------------------------
+
+  // scroll to the top, then sweep back down harvesting at every step.
+  // reading the dom once at the end is NOT enough: claude unmounts off-screen
+  // turns, so a single read only ever sees the tail of the conversation.
+  async function collectMessages({ maxIterations = 400, settleDelayMs = 200, onProgress } = {}) {
+    const container = findScrollContainer();
+    const collected = [];
+
+    if (!container) {
+      // nothing scrolls (short chat) — everything is already mounted.
+      mergeHarvest(collected, mountedMessages());
+      return collected;
+    }
+
+    // 1) go to the top and wait until older turns stop mounting/loading.
     let stable = 0;
-
-    for (let i = 0; i < maxIterations; i++) {
+    let marker = '';
+    for (let i = 0; i < 60; i++) {
       container.scrollTop = 0;
       await sleep(settleDelayMs);
-
-      const c = countTurns();
-      if (c === lastCount) {
-        stable += 1;
-        if (stable >= 3) break;
+      const first = mountedMessages()[0];
+      const m = `${container.scrollHeight}|${first ? first.key : ''}`;
+      if (m === marker) {
+        if (++stable >= 3) break;
       } else {
         stable = 0;
-        lastCount = c;
+        marker = m;
       }
     }
 
-    container.scrollTop = container.scrollHeight;
-    await sleep(settleDelayMs);
-  }
+    // 2) sweep down in sub-viewport steps so consecutive windows overlap.
+    for (let i = 0; i < maxIterations; i++) {
+      mergeHarvest(collected, mountedMessages());
+      if (onProgress) onProgress(collected.length);
 
-  function classifyTurn(turnEl) {
-    if (turnEl.querySelector(SEL.humanContent)) return 'user';
-    if (turnEl.querySelector(SEL.assistantStreaming)) return 'assistant';
-    return null;
-  }
-
-  function extractUserText(turnEl) {
-    const el = turnEl.querySelector(SEL.humanContent);
-    return el ? el.textContent.replace(/\s+$/g, '') : '';
-  }
-
-  function extractAssistantHTML(turnEl) {
-    const el = turnEl.querySelector(SEL.assistantContent);
-    // outerHTML, not innerHTML — turndown rules use closest() to scope themselves.
-    return el ? el.outerHTML : '';
-  }
-
-  function extractMessages() {
-    const turns = Array.from(document.querySelectorAll(SEL.turn));
-    const out = [];
-
-    for (const turn of turns) {
-      const role = classifyTurn(turn);
-      if (!role) continue;
-
-      out.push({
-        role,
-        text: role === 'user' ? extractUserText(turn) : null,
-        html: role === 'assistant' ? extractAssistantHTML(turn) : null
-      });
+      if (container.scrollTop + container.clientHeight >= container.scrollHeight - 4) break;
+      const before = container.scrollTop;
+      container.scrollTop = before + Math.max(200, container.clientHeight * 0.6);
+      await sleep(settleDelayMs);
+      if (container.scrollTop <= before) break; // can't scroll further
     }
 
-    return out;
+    // 3) final harvest at the very bottom (also restores the usual view).
+    container.scrollTop = container.scrollHeight;
+    await sleep(settleDelayMs);
+    mergeHarvest(collected, mountedMessages());
+
+    return collected;
   }
 
   function deriveTitle(apiData) {
@@ -90,8 +199,7 @@
   }
 
   window.__CCE.extractor = {
-    scrollToLoadAll,
-    extractMessages,
+    collectMessages,
     deriveTitle
   };
 })();

@@ -1,5 +1,6 @@
 (function () {
   window.__CCE = window.__CCE || {};
+  const SEL = window.__CCE.SEL;
 
   function createTurndown() {
     const td = new TurndownService({
@@ -14,6 +15,37 @@
     td.addRule('drop-sr-only', {
       filter: (node) =>
         node.nodeType === 1 && node.classList && node.classList.contains('sr-only'),
+      replacement: () => ''
+    });
+
+    // claude wraps each assistant response in a 2-row grid: row-start-1 is
+    // the collapsible meta section (thinking, web search, tool use, etc.),
+    // row-start-2 is the actual response. drop row 1 entirely.
+    td.addRule('claude-tool-section', {
+      filter: (node) => {
+        if (node.nodeType !== 1 || !node.classList) return false;
+        if (
+          !node.classList.contains('row-start-1') ||
+          !node.classList.contains('col-start-1')
+        ) {
+          return false;
+        }
+        if (!node.closest(SEL.assistantContent)) return false;
+        const parent = node.parentElement;
+        if (!parent) return false;
+        return /grid-rows-\[auto_auto\]/.test(parent.className || '');
+      },
+      replacement: () => ''
+    });
+
+    // belt-and-suspenders: drop favicon images if anything renders them
+    // outside the row-start-1 section (e.g. inline citations).
+    td.addRule('drop-favicons', {
+      filter: (node) => {
+        if (node.nodeName !== 'IMG') return false;
+        const src = node.getAttribute('src') || '';
+        return /(s2\/favicons|\/favicon)/.test(src);
+      },
       replacement: () => ''
     });
 
@@ -34,7 +66,7 @@
       filter: (node) => {
         if (node.nodeName !== 'BUTTON') return false;
         if (!node.hasAttribute('aria-expanded')) return false;
-        return !!node.closest('.font-claude-response');
+        return !!node.closest(SEL.assistantContent);
       },
       replacement: () => ''
     });
@@ -72,19 +104,21 @@
     lines.push('');
 
     for (const m of messages) {
-      if (m.role === 'user') {
-        const text = (m.text || '').replace(/\s+$/g, '') || '*(empty)*';
-        lines.push('## Human');
-        lines.push('');
-        lines.push(text);
-        lines.push('');
+      lines.push(m.role === 'user' ? '## Human' : '## Claude');
+      lines.push('');
+
+      let body;
+      if (typeof m.md === 'string') {
+        // api path: already markdown source, use as-is
+        body = m.md.trim();
+      } else if (m.role === 'user') {
+        body = (m.text || '').replace(/\s+$/g, '');
       } else {
-        const md = td.turndown(m.html || '').trim() || '*(empty)*';
-        lines.push('## Claude');
-        lines.push('');
-        lines.push(md);
-        lines.push('');
+        body = td.turndown(m.html || '').trim();
       }
+
+      lines.push(body || '*(empty)*');
+      lines.push('');
     }
 
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';

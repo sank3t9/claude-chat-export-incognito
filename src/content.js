@@ -3,20 +3,28 @@
   const { extractor, markdown, api } = window.__CCE;
 
   async function runExport(reportProgress) {
-    reportProgress({ message: 'Loading all messages...' });
-    await extractor.scrollToLoadAll();
+    let messages = null;
+    let apiData = null;
 
-    reportProgress({ message: 'Reading conversation...' });
-    const messages = extractor.extractMessages();
-
-    if (messages.length === 0) {
-      throw new Error('No messages found. If the Claude UI changed, update src/selectors.js.');
+    // named chats: the api response carries the full transcript as raw
+    // markdown — no dom selectors, no virtualization. prefer it.
+    if (!api.isIncognito()) {
+      reportProgress({ message: 'Fetching conversation...' });
+      apiData = await api.fetchConversation();
+      messages = api.extractApiMessages(apiData);
     }
 
-    let apiData = null;
-    if (!api.isIncognito()) {
-      reportProgress({ message: 'Fetching title...' });
-      apiData = await api.fetchConversation();
+    // incognito chats (and api failures): scroll through the conversation,
+    // harvesting turns as they mount.
+    if (!messages || messages.length === 0) {
+      reportProgress({ message: 'Reading conversation...' });
+      messages = await extractor.collectMessages({
+        onProgress: (n) => reportProgress({ message: `Reading conversation... (${n} messages)` })
+      });
+    }
+
+    if (!messages || messages.length === 0) {
+      throw new Error('No messages found. If the Claude UI changed, update src/selectors.js.');
     }
 
     const title = extractor.deriveTitle(apiData);
