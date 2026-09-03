@@ -1,23 +1,42 @@
 # Privacy
 
-This extension converts Claude.ai conversations to Markdown and downloads them locally. Nothing is stored, sent, or collected.
+Claude Chat Exporter converts Claude.ai conversations to Markdown and downloads
+them locally.
+
+The extension does not operate a developer-controlled backend, collect
+analytics, use telemetry, or store conversation data in extension storage.
 
 ## Data the extension reads
 
-- The DOM of pages on `https://claude.ai/*`, but only when you click the extension's "Export" button on an active Claude tab.
-- For non-incognito chats, it calls Claude's own conversation API endpoint with your existing logged-in session, only to recover the chat title.
+The extension accesses conversation content only when you click the "Export"
+button on an active `claude.ai` tab.
 
-## Data the extension stores or transmits
+For named chats, it makes an authenticated same-origin request to Claude's own
+conversation endpoint using your existing Claude session. This request retrieves
+the conversation title and message content already stored by Claude.
 
-None. There's no `storage` use, no telemetry, no third-party requests. The exported `.md` file is generated as a `Blob` in your browser and saved through Firefox's `downloads` API.
+For Claude incognito/unsaved chats, or when the named-chat request is
+unavailable, the extension reads the conversation displayed in the page DOM.
+
+## Data handling
+
+Conversation content is processed locally in your browser to generate the
+Markdown export.
+
+The extension does not send conversation content to the extension developer or
+to developer-controlled or third-party analytics services. Named-chat
+extraction communicates only with Claude's own `claude.ai` service.
+
+The generated Markdown file is created as a `Blob` in your browser and saved
+using Firefox's downloads API.
 
 ## Permissions
 
 | Permission | Why |
 |---|---|
-| `activeTab` | Run only on the tab you're on, only when you click the toolbar button. |
-| `downloads` | Save the generated Markdown file to your local downloads folder. |
-| `https://claude.ai/*` | Read message content from your Claude chat. Restricted to this domain only. |
+| `activeTab` | Access the active Claude tab only after you click the extension button. |
+| `downloads` | Save the generated Markdown file locally. |
+| `https://claude.ai/*` | Read displayed conversations and access Claude's same-origin conversation endpoint. |
 
 ## Source
 
